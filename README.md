@@ -40,6 +40,21 @@ python -m venv .venv
 
 若依上方步驟建立了虛擬環境，請先在專案根目錄執行 `$python = (Resolve-Path .\.venv\Scripts\python.exe).Path`，再依照[測試說明](DateBase/README.md)建立暫存帳本，將範例中的 `python $app` 改為 `& $python $app`。這樣切換到暫存目錄後仍會使用同一套 Python 環境。
 
+## 自動化回歸測試
+
+[pytest 測試](tests/test_regression.py)涵蓋 Task1～Task12 的新增、刪除、輸入驗證、收支切換、月份篩選、雙向排序、月合計及資料庫重新開啟。測試直接呼叫介面函式，使用隱藏的 Tk 視窗和暫存 SQLite 副本，需有圖形環境。重新開啟測試只重建資料庫連線，未模擬整個程式重啟。
+
+完成快速開始後，在專案根目錄執行以下指令。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
+.\.venv\Scripts\python.exe -m pytest tests -q -rxX --junitxml=results.xml
+```
+
+[GitHub Actions](.github/workflows/regression.yml) 在 push、pull request 或手動觸發時於 Windows 執行測試，並上傳名為 `regression-results` 的 JUnit XML 報告。
+
+目前有兩項嚴格的預期失敗（`xfail`），分別是 1 月誤列 11 月資料，以及刪除一筆時兩筆相同紀錄都消失。這兩種結果不會阻擋 CI，其他錯誤仍會使 CI 失敗。修正後若出現 `XPASS(strict)`，請移除對應的標記與 `KnownRegression` 分支，保留正確結果的斷言。要直接檢查已知失敗，可在 pytest 指令加上 `--runxfail`。
+
 ## 已知問題
 
 - **重複紀錄可能一起刪除。** 程式使用名稱、金額、類別、類型和日期比對紀錄。若多筆資料的五個欄位都相同，選取其中一筆刪除會一併移除其他相符紀錄。
