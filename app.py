@@ -1,3 +1,4 @@
+from category_match import matches_category
 import sqlite3
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
@@ -150,7 +151,7 @@ def load_expenses():
                 if category is not None and category.strip() == inner:
                     matched = True
             else:
-                if category is not None and category.strip() == current_cat_sel:
+                if category is not None and matches_category(category.strip(), current_cat_sel):
                     matched = True
             if not matched:
                 continue
