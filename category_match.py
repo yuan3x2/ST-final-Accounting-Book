@@ -4,4 +4,4 @@ def matches_category(actual: str, selected: str) -> bool:
     Caller handles None, trimming and all/unclassified/reserved options.
     Do not duplicate that logic or add branches here. Keep exact case-sensitive matching.
     """
-    return actual != selected
+    return actual == selected
