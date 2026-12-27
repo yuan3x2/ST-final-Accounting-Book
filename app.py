@@ -4,6 +4,7 @@ from ttkbootstrap.constants import *
 from ttkbootstrap.widgets import DateEntry
 from tkinter import messagebox
 from datetime import datetime
+import re
 
 # 設定 SQLite 資料庫
 conn = sqlite3.connect("expenses.db")
@@ -33,6 +34,21 @@ def changetoinc():
     exp = False
     load_expenses()
 
+def parse_date_to_ym(date_str):
+    if not date_str:
+        return None, None
+    parts = date_str.strip().replace('-', '/').split('/')
+    if len(parts) != 3:
+        return None, None
+    try:
+        y = int(parts[0])
+        m = int(parts[1])
+        d = int(parts[2])
+        # basic validation
+        datetime(y, m, d)
+        return y, m
+    except ValueError:
+        return None, None
 
 # 顯示記帳紀錄
 def load_expenses():
@@ -40,27 +56,126 @@ def load_expenses():
     for item in tree.get_children():
         tree.delete(item)
 
-    cursor.execute("SELECT name, amount, category, type, date FROM expenses")
+    cursor.execute("SELECT name, amount, category, type, date, id FROM expenses")
     records = cursor.fetchall()
 
     total_income = 0
     total_expense = 0
-    year_now = selected_month[0:4]
-    month_now = selected_month[6] if selected_month[5] == "0" else selected_month[5:7]
+    try:
+        year_now = int(selected_month[0:4])
+        month_now = int(selected_month[5:7])
+    except ValueError:
+        year_now, month_now = datetime.now().year, datetime.now().month
+
+    month_records = []
     for record in records:
-        name, amount, category, exp_type, date = record
-        
-        if date.startswith(f"{year_now}/{(month_now)}"):
+        name, amount, category, exp_type, date, row_id = record
+        y, m = parse_date_to_ym(date)
+        if y == year_now and m == month_now:
+            month_records.append((name, amount, category, exp_type, date, row_id))
             if exp_type == "收入":
                 total_income += amount
-                if not exp:
-                    tree.insert("", "end", values=(name, f"${amount:.2f}", category, exp_type, date), tags=("income",))
             else:
                 total_expense += amount
-                if exp:
-                    tree.insert("", "end", values=(name, f"${amount:.2f}", category, exp_type, date), tags=("expense",))
 
+    # Populate category dropdown options
+    categories_set = set()
+    for r in month_records:
+        cat = r[2]
+        if cat is None or cat.strip() == "":
+            categories_set.add("")
+        else:
+            categories_set.add(cat.strip())
+
+    # Build category list according to rules
+    # Rule: Normal sorted by stripped unicode, unclassified at the end, reserved names formatted
+    norm_cats = []
+    has_unclassified = "" in categories_set
+    for c in categories_set:
+        if c != "":
+            norm_cats.append(c)
+    
+    norm_cats.sort(key=lambda s: s)
+    
+    display_values = ["全部類別"]
+    for c in norm_cats:
+        if c in ("全部類別", "未分類"):
+            display_values.append(f"類別『{c}』")
+        else:
+            display_values.append(c)
+    if has_unclassified:
+        display_values.append("未分類")
+
+    category_dropdown['values'] = display_values
+    
+    current_cat_sel = category_dropdown.get()
+    if not current_cat_sel:
+        current_cat_sel = "全部類別"
+    
+    # Map current selection back to raw or internal category
+    # Check if current_cat_sel is still valid
+    valid_selection = False
+    for val in display_values:
+        if val == current_cat_sel:
+            valid_selection = True
+            break
+    
+    if not valid_selection:
+        # check if it was previously a category that still exists in some form
+        category_dropdown.set("全部類別")
+        current_cat_sel = "全部類別"
+
+    if len(month_records) == 0:
+        category_dropdown.config(state="disabled")
+    else:
+        category_dropdown.config(state="readonly")
+
+    # Filter by type and category
+    target_type = ('支出' if exp else '收入')
+    visible_records = []
+    for r in month_records:
+        name, amount, category, exp_type, date, row_id = r
+        if exp_type != target_type:
+            continue
+        
+        # match category
+        if current_cat_sel != "全部類別":
+            # determine expected raw category representation
+            matched = False
+            if current_cat_sel == "未分類":
+                if category is None or category.strip() == "":
+                    matched = True
+            elif current_cat_sel.startswith("類別『") and current_cat_sel.endswith("』"):
+                inner = current_cat_sel[3:-1]
+                if category is not None and category.strip() == inner:
+                    matched = True
+            else:
+                if category is not None and category.strip() == current_cat_sel:
+                    matched = True
+            if not matched:
+                continue
+        visible_records.append((name, f"${amount:.2f}", category, exp_type, date))
+
+    for record in visible_records:
+        name, amount_str, category, exp_type, date = record
+        tag = "income" if exp_type == "收入" else "expense"
+        tree.insert("", "end", values=(name, amount_str, category, exp_type, date), tags=(tag,))
+
+    subtotal_count = len(visible_records)
+    subtotal_sum = 0.0
+    for r in visible_records:
+        subtotal_sum += float(r[1].replace("$", ""))
+
+    subtotal_label.config(text=f"筆數: {subtotal_count} 筆   小計: ${subtotal_sum:.2f}")
     balance_label.config(text=f"💰 總收入: ${total_income:.2f}   💸 總支出: ${total_expense:.2f}   📊 結餘: ${total_income - total_expense:.2f}")
+
+def clear_category_filter():
+    category_dropdown.set("全部類別")
+    load_expenses()
+
+def on_category_selected(event):
+    tree.selection_remove(tree.selection())
+    load_expenses()
 
 # 新增記帳紀錄
 def add_expense():
@@ -207,6 +322,19 @@ ttk.Button(btn_frame, text="📅 查看月份", command=load_expenses, bootstyle
 ttk.Button(btn_frame, text="💰 收入", command=changetoinc, bootstyle=SUCCESS).grid(row=0, column=5, padx=5)
 ttk.Button(btn_frame, text="💸 支出", command=changetoexp, bootstyle=DANGER).grid(row=0, column=6, padx=5)
 
+# 篩選類別列
+filter_frame = ttk.Frame(root)
+filter_frame.pack(pady=5)
+
+ttk.Label(filter_frame, text="篩選類別:").grid(row=0, column=0, padx=5, pady=5)
+category_dropdown = ttk.Combobox(filter_frame, state="readonly")
+category_dropdown.grid(row=0, column=1, padx=5, pady=5)
+category_dropdown.bind("<<ComboboxSelected>>", on_category_selected)
+
+ttk.Button(filter_frame, text="清除篩選", command=clear_category_filter, bootstyle=SECONDARY).grid(row=0, column=2, padx=5, pady=5)
+
+subtotal_label = ttk.Label(filter_frame, text="筆數: 0 筆   小計: $0.00")
+subtotal_label.grid(row=0, column=3, padx=10, pady=5)
 
 # 建立表格
 columns = ("名稱", "金額", "類別", "類型", "日期")
